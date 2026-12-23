@@ -1,0 +1,6 @@
+*.asv
+*.autosave
+*.slxc
+slprj/
+*.mex*
+.DS_Store

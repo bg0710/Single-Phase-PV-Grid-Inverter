@@ -1,0 +1,443 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{array}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+\usepackage[section]{placeins}
+\graphicspath{{fig/}}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\sisetup{range-phrase=--,range-units=single}
+
+\title{\textbf{Single-Phase Grid-Connected PV Inverter:\\PWM, PR Current Control, LCL Filter and MPPT}\\[4pt]
+\large Technical Report}
+\author{Bhargab Gogoi\\
+\small M.Tech (Smart Electric Grid), Department of Electrical Engineering\\
+\small National Institute of Technology Warangal\\
+\small \href{mailto:gogoibhargab77@gmail.com}{gogoibhargab77@gmail.com} \quad
+\href{https://github.com/bg0710/Single-Phase-PV-Grid-Inverter}{github.com/bg0710/Single-Phase-PV-Grid-Inverter}}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent This report documents a MATLAB/Simulink (Simscape Electrical) study of a single-phase grid-connected photovoltaic (PV) inverter, built up in five stages using switched models of an IGBT H-bridge at \SI{10}{kHz}. Stage~1 verifies unipolar PWM with level-shifted carriers and an LC filter on a standalone load (output-voltage THD \SI{0.49}{\percent}). Stage~2 connects the inverter to a \SI{230}{V}, \SI{50}{Hz} grid through an L filter, with a PLL and a proportional-resonant (PR) current controller with grid-voltage feedforward. Active- and reactive-power steps settle within about one cycle, but the grid-current THD is \SI{5.28}{\percent}, dominated by the \SI{10}{kHz} switching component. Stage~3 replaces the L filter with a passively damped LCL filter, which reduces the THD to \SI{1.28}{\percent} with the same control, and quantifies the damping trade-off. Stage~4 studies the DC side on its own: a PV array, boost converter and perturb-and-observe (P\&O) maximum power point tracking (MPPT), which tracks within about \SI{1}{\percent} of the maximum power at two irradiance levels with about \SI{99}{\percent} converter efficiency. Stage~5 combines the parts into a single-stage PV inverter in which an Incremental-Conductance (IncCond) MPPT sets the DC-link voltage and a DC-voltage loop with power feedforward sets the grid current. It delivers \SI{2.97}{kW} and \SI{1.50}{kW} to the grid at \SI{1000}{} and \SI{500}{W/m^2} (about \SI{99.5}{\percent} of the available PV power) at unity power factor, with grid-current THD of \SI{1.44}{\percent} and \SI{2.06}{\percent}. The report also records the modelling and control errors found along the way and how each was fixed.
+\end{abstract}
+
+\noindent\textbf{Keywords:} single-phase inverter, grid-connected PV, unipolar PWM, proportional-resonant control, PLL, LCL filter, passive damping, MPPT, perturb and observe, incremental conductance, DC-link control, THD.
+
+% ------------------------------------------------------------------
+\section{Introduction}
+A grid-connected PV inverter must do three things at once: extract the maximum available power from the PV array, convert it to a sinusoidal current synchronised with the grid, and keep that current within the harmonic limits of grid codes such as IEEE~519 and IEEE~1547 \cite{ieee519,ieee1547}. In a single-phase system there is an additional difficulty. The instantaneous power delivered to the grid pulsates at twice the grid frequency, so the DC link carries a \SI{100}{Hz} voltage ripple that interacts with the DC-side control \cite{kjaer,teodorescu}.
+
+This report develops such an inverter in five stages. Each stage adds one function and answers one question:
+
+\begin{center}\small
+\begin{tabular}{@{}l>{\raggedright}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.48\textwidth}@{}}
+\toprule
+Stage & What is added & Question \\
+\midrule
+1 & H-bridge, unipolar PWM, LC filter & Does the bridge produce a clean sinusoidal voltage? \\
+2 & Grid, PLL, PR current control, L filter & Can P and Q delivered to the grid be controlled? \\
+3 & LCL filter & Can the grid current meet harmonic limits? \\
+4 & PV array, boost converter, P\&O MPPT & How is maximum power extracted from the array? \\
+5 & PV on the DC link, IncCond MPPT, DC-voltage loop & The complete single-stage PV inverter \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+In Stages 1--3 the DC link is an ideal \SI{400}{V} source, so that the inverter, its control and its filter can be designed independently of the PV front end. Stages 4 and 5 replace this assumption with the PV array. All models use a discrete fixed step of \SI{1}{\micro s} (100 samples per \SI{10}{kHz} switching period) and are switching models, not averaged models.
+
+Harmonic distortion was measured with the powergui FFT Analyzer on logged scope data in steady state, over 5 fundamental cycles, up to \SI{25}{kHz}, with the THD computed up to the same frequency. The upper limit matters: the switching harmonics lie near \SI{10}{kHz} (order 200), and a THD computed only to the 20th harmonic would not include them.
+
+% ------------------------------------------------------------------
+\section{Stage 1: Unipolar PWM with an LC Filter}\label{sec:s1}
+\subsection{Circuit and modulation}
+The H-bridge (Fig.~\ref{fig:s1model}) is fed from \SI{400}{V} and drives a \SI{50}{\ohm} load through an LC filter ($L = \SI{2}{mH}$, $C = \SI{100}{\micro F}$). A second \SI{50}{\ohm} load is connected through a breaker from \SI{0.12}{s} to \SI{0.24}{s}.
+
+The modulation uses two level-shifted triangular carriers at \SI{10}{kHz}, one spanning $[0,1]$ and one $[-1,0]$, compared with a \SI{50}{Hz} sinusoidal reference:
+\[
+S_1 = (m \ge c_1),\quad S_2 = \overline{S_1},\qquad S_3 = (m \le c_2),\quad S_4 = \overline{S_3}.
+\]
+Leg~A therefore switches only during the positive half-cycle and leg~B only during the negative half-cycle (Fig.~\ref{fig:s1gates}). The bridge voltage has three levels ($+V_{dc}$, $0$, $-V_{dc}$), and its switching ripple is centred at the carrier frequency.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.85\textwidth]{01_stage1_model.png}
+\caption{Stage~1 Simulink model: H-bridge, LC filter, switched load and unipolar PWM logic.}
+\label{fig:s1model}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{02_stage1_carriers_gates.png}
+\caption{Top: the two level-shifted carriers and the reference. Middle and bottom: gate signals of legs A and B. Each leg switches only during one half-cycle.}
+\label{fig:s1gates}
+\end{figure}
+
+\subsection{Results}
+Fig.~\ref{fig:s1vi} shows the three-level bridge voltage, the filtered output voltage (about \SI{400}{V} peak) and the load current, which goes from \SI{8}{A} to \SI{16}{A} and back to \SI{8}{A} as the second load is connected and removed.
+
+The fundamental of the output voltage is \SI{407.6}{V}, slightly above the DC-link voltage. This is the LC filter's gain at \SI{50}{Hz}:
+\[
+\frac{1}{1-\omega^2 LC} = \frac{1}{1-(2\pi\cdot 50)^2(\SI{2}{mH})(\SI{100}{\micro F})} \approx 1.02 \;\Rightarrow\; \SI{408}{V}.
+\]
+The output-voltage THD is \SI{0.49}{\percent} up to \SI{25}{kHz} (Fig.~\ref{fig:s1fft}).
+\begin{itemize}
+\item The switching band near \SI{10}{kHz} is below \SI{0.05}{\percent}, because at that frequency the filter attenuates by about $(f_r/f_{sw})^2 \approx 1/800$.
+\item The remaining distortion consists of small low-order components at \SIrange{150}{450}{Hz}. These are near the filter resonance $f_r = 1/(2\pi\sqrt{LC}) \approx \SI{356}{Hz}$, which is lightly damped by the \SI{50}{\ohm} load ($Q \approx R\sqrt{C/L} \approx 11$), so they are amplified slightly.
+\end{itemize}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{03_stage1_voltage_current.png}
+\caption{Stage~1: bridge voltage (top), filtered output voltage (middle) and load current (bottom), with the extra load from \SI{0.12}{s} to \SI{0.24}{s}.}
+\label{fig:s1vi}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.62\textwidth]{04_stage1_fft_voltage.png}
+\caption{Stage~1: spectrum of the filtered output voltage up to \SI{25}{kHz}, THD \SI{0.49}{\percent}.}
+\label{fig:s1fft}
+\end{figure}
+
+% ------------------------------------------------------------------
+\section{Stage 2: Grid-Connected PR Current Control}\label{sec:s2}
+\subsection{Control structure}
+The inverter is connected to a \SI{325}{V} peak, \SI{50}{Hz} grid through a \SI{6}{mH} inductor (Fig.~\ref{fig:s2model}). A single-phase PLL provides the grid angle $\theta$, and the current reference is
+\[
+i^* = I_a \sin\theta + I_r \cos\theta ,
+\]
+where the $\sin\theta$ term is in phase with the grid voltage (active current) and the $\cos\theta$ term is in quadrature with it (reactive current).
+
+The current error is regulated by an ideal PR controller \cite{zmood,teodorescu}:
+\[
+G_{PR}(s) = k_p + k_r\,\frac{s}{s^2+\omega_0^2},\qquad k_p = 15,\; k_r = 1000,\; \omega_0 = 2\pi\cdot 50 .
+\]
+The resonant term gives infinite gain at \SI{50}{Hz}, so a sinusoidal reference is tracked with zero steady-state error in the stationary frame, without $dq$ transformation. The PR output plus the measured grid voltage (feedforward) is divided by $V_{dc}$ and limited to $\pm1$ to form the modulation signal:
+\[
+m = \frac{u_{PR} + v_g}{V_{dc}} .
+\]
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.85\textwidth]{05_stage2_model.png}
+\caption{Stage~2 Simulink model: H-bridge, L filter, grid, PLL, current reference, PR controller with grid-voltage feedforward, and P/Q measurement.}
+\label{fig:s2model}
+\end{figure}
+
+\subsection{Design corrections}
+The first version of this model had three problems:
+\begin{itemize}
+\item \textbf{No feedforward.} At $t=0$ the PR output is zero, so the bridge produced \SI{0}{V} against a \SI{325}{V} grid, and the current reached \SI{-87}{A} in the first cycle. With $v_g$ fed forward, the PR loop only supplies the inductor voltage drop, and the start-up spike disappears.
+\item \textbf{PLL initial frequency.} The PLL was initialised at \SI{60}{Hz} on a \SI{50}{Hz} grid. It was set to \SI{50}{Hz}.
+\item \textbf{Low proportional gain.} With $k_p = 2$, the current-loop bandwidth was about $k_p/L \approx \SI{333}{rad/s}$, and tracking took about three cycles. $k_p = 15$ gives about \SI{400}{Hz} bandwidth, still well below $f_{sw}/10$.
+\end{itemize}
+
+\subsection{Results}
+The test sequence was: $I_a = \SI{5}{A}$, raised to \SI{10}{A} at \SI{0.2}{s}, and $I_r$ stepped from 0 to \SI{5}{A} at \SI{0.4}{s}. The grid current tracks its reference throughout (Figs.~\ref{fig:s2vi}--\ref{fig:s2iref}). The measured powers (Fig.~\ref{fig:s2pq}) match the hand calculation $P = \hat V_g I_a/2$, $Q = \hat V_g I_r/2$:
+
+\begin{center}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Interval & Expected & Simulated & Note \\
+\midrule
+\SIrange{0}{0.2}{s} & $P = \SI{812}{W}$, $Q = 0$ & \SI{812}{W}, 0 & unity power factor \\
+\SIrange{0.2}{0.4}{s} & $P = \SI{1625}{W}$, $Q = 0$ & \SI{1625}{W}, 0 & power step \\
+\SIrange{0.4}{0.6}{s} & $P = \SI{1625}{W}$, $Q = \SI{812}{var}$ & \SI{1625}{W}, \SI{+812}{var} & PF $\approx 0.89$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Each step settles in about one cycle, which is also the averaging window of the power meter. The reactive step at \SI{0.4}{s} briefly pulls $P$ down to about \SI{1440}{W}, and $P$ recovers over about \SI{0.1}{s}. This small P--Q cross-coupling comes from the reference phase jump, which the PLL and the ideal resonator take a few cycles to absorb. The modulation index settles at about $0.81 \approx 325/400$, as expected.
+
+The grid-current THD, however, is \SI{5.28}{\percent} (Fig.~\ref{fig:s2fft}). The low-order harmonics are all below \SI{0.2}{\percent}, which shows the PR loop is working. The distortion is almost entirely the \SI{10}{kHz} component (\SI{4.8}{\percent}, about \SI{0.48}{A}). A single inductor attenuates at only \SI{20}{dB} per decade, and its impedance at \SI{10}{kHz} is only $2\pi\cdot\SI{10}{kHz}\cdot\SI{6}{mH} \approx \SI{377}{\ohm}$. This exceeds the IEEE~519 individual limit of \SI{0.3}{\percent} for harmonics above the 35th, which motivates Stage~3.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{06_stage2_vinv_vg_tracking.png}
+\caption{Stage~2: bridge voltage (top), grid voltage (middle), and grid current with $v_g/20$ for phase reference (bottom).}
+\label{fig:s2vi}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{07_stage2_iref_ig_m.png}
+\caption{Stage~2: current reference, measured grid current, the two overlaid, and the modulation signal $m$.}
+\label{fig:s2iref}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{08_stage2_pq.png}\caption{Active and reactive power.}\label{fig:s2pq}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{09_stage2_fft_ig.png}\caption{Grid-current spectrum, THD \SI{5.28}{\percent}.}\label{fig:s2fft}\end{subfigure}
+\caption{Stage~2 results with the L filter.}
+\end{figure}
+
+% ------------------------------------------------------------------
+\section{Stage 3: LCL Filter}\label{sec:s3}
+\subsection{Filter design}
+The Stage~2 model was copied and only the filter was changed, so that the THD values can be compared directly. The control, the test sequence and the FFT settings are unchanged. The LCL filter has
+$L_1 = \SI{3}{mH}$ (inverter side), $C = \SI{10}{\micro F}$ with a series damping resistor $R_d$, and $L_2 = \SI{1}{mH}$ (grid side). Its resonance is
+\[
+f_{res} = \frac{1}{2\pi}\sqrt{\frac{L_1+L_2}{L_1L_2C}} \approx \SI{1.84}{kHz},
+\]
+inside the usual design window $10 f_g < f_{res} < f_{sw}/2$, i.e.\ \SIrange{500}{5000}{Hz} \cite{liserre}.
+
+The capacitor was sized for the grid voltage, and this matters. The original filter used $C = \SI{120}{\micro F}$, designed for a \SI{20}{V} test grid. At \SI{325}{V}, that capacitor draws \SI{12}{A} at \SI{50}{Hz}, more than the \SI{10}{A} being injected, and about \SI{2}{kvar}. With \SI{10}{\micro F}, the capacitor current is about \SI{1}{A} and $Q_C \approx \SI{166}{var}$.
+
+The total inductance is \SI{4}{mH}, less than the \SI{6}{mH} of Stage~2, yet at \SI{10}{kHz} the LCL presents about \SI{7.4}{k\ohm} to the switching harmonics (ideally, with $R_d = 0$). The grid-side current is controlled, and $k_p$ is reduced so that the loop bandwidth stays well below the resonance.
+
+\subsection{Results}
+The power steps and tracking are the same as in Stage~2 (Figs.~\ref{fig:s3vi}--\ref{fig:s3pq}), and the grid current is visibly cleaner. The THD falls from \SI{5.28}{\percent} to \SI{1.34}{\percent} with $R_d = \SI{3}{\ohm}$, $k_p = 10$, and to \SI{1.28}{\percent} with $R_d = \SI{5}{\ohm}$, $k_p = 6$ (Fig.~\ref{fig:s3fft}):
+
+\begin{center}\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Component & L filter (Stage 2) & LCL, $R_d=\SI{3}{\ohm}$, $k_p=10$ & LCL, $R_d=\SI{5}{\ohm}$, $k_p=6$ \\
+\midrule
+Resonance cluster (\SI{\sim1.8}{kHz}) & -- & \SI{0.48}{\percent} & \SI{0.22}{\percent} \\
+\SI{10}{kHz} component & \SI{4.8}{\percent} & \SI{0.54}{\percent} & \SI{0.83}{\percent} \\
+THD (to \SI{25}{kHz}) & \SI{5.28}{\percent} & \SI{1.34}{\percent} & \textbf{\SI{1.28}{\percent}} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The table shows the classic passive-damping trade-off \cite{liserre}:
+\begin{itemize}
+\item More $R_d$ damps the resonance better, but it also weakens the filter at high frequency. At \SI{10}{kHz} the capacitor impedance is only about \SI{1.6}{\ohm}, so a few ohms in series with it limit how well the capacitor branch bypasses the ripple.
+\item A lower $k_p$ stops the current controller from amplifying frequencies near the resonance.
+\end{itemize}
+The final design passes the \SI{5}{\percent} THD limit. The \SI{10}{kHz} component (\SI{0.83}{\percent}) is still above the strict \SI{0.3}{\percent} individual limit for high-order harmonics. Active damping, for example capacitor-current feedback, would avoid the resistor and is a natural next step. The step response is unchanged by the lower $k_p$: each step still settles within about one cycle.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.85\textwidth]{10_stage3_model.png}
+\caption{Stage~3 Simulink model: the L filter of Stage~2 replaced by $L_1$--$C$($R_d$)--$L_2$, with the current sensor on the grid side.}
+\label{fig:s3model}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{11_stage3_vinv_vf_vg_tracking.png}
+\caption{Stage~3: bridge voltage, filter-capacitor voltage, grid voltage, and grid current with $v_g/20$.}
+\label{fig:s3vi}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{12_stage3_iref_ig_m.png}
+\caption{Stage~3: current reference, grid current, the two overlaid, and modulation signal.}
+\label{fig:s3iref}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{13_stage3_pq.png}\caption{Active and reactive power ($R_d=\SI{5}{\ohm}$, $k_p=6$).}\label{fig:s3pq}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{15_stage3_fft_ig_rd5.png}\caption{Grid-current spectrum, THD \SI{1.28}{\percent}.}\label{fig:s3fft}\end{subfigure}
+\caption{Stage~3 results with the LCL filter.}
+\end{figure}
+
+% ------------------------------------------------------------------
+\section{Stage 4: PV Array, Boost Converter and P\&O MPPT}\label{sec:s4}
+\subsection{System}
+Stage~4 studies the DC side on its own, which is the first half of a two-stage PV system. A PV array of 2 series $\times$ 2 parallel modules (each \SI{213}{W}, $V_{mp} = \SI{29}{V}$, $I_{mp} = \SI{7.35}{A}$, $V_{oc} = \SI{36.3}{V}$) at \SI{25}{\celsius} feeds a boost converter ($L = \SI{2}{mH}$, $C_{in} = \SI{470}{\micro F}$, $C_{out} = \SI{2}{mF}$, \SI{10}{kHz}) with a \SI{50}{\ohm} load. The irradiance steps from \SI{500}{} to \SI{1000}{W/m^2} at \SI{0.5}{s}.
+
+From the array's characteristics (Fig.~\ref{fig:s4curves}), the maximum power is about \SI{430}{W} at \SI{58.5}{V} (\SI{500}{W/m^2}) and \SI{853}{W} at \SI{58}{V}, \SI{14.7}{A} (\SI{1000}{W/m^2}). $V_{mpp}$ hardly changes with irradiance, while the current halves. The temperature curves show $P_{mpp}$ falling to about \SI{780}{W} at \SI{45}{\celsius}.
+
+\begin{figure}[!htbp]
+\centering
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{16_stage4_pv_curves_irradiance.png}\caption{At \SI{25}{\celsius}, three irradiance levels.}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{17_stage4_pv_curves_temperature.png}\caption{At \SI{1000}{W/m^2}, \SI{25}{} and \SI{45}{\celsius}.}\end{subfigure}
+\caption{I--V and P--V characteristics of the 2$\times$2 array.}
+\label{fig:s4curves}
+\end{figure}
+
+\subsection{P\&O algorithm and its timing}
+P\&O perturbs the duty cycle and keeps the direction of perturbation if the power increased \cite{femia,esram}. For a boost converter $V_{pv} = V_{out}(1-D)$, so if $\Delta P\,\Delta V > 0$ (left of the MPP) the duty is decreased, which raises $V_{pv}$, and otherwise it is increased:
+\[
+D_{k+1} = \operatorname{sat}_{[0,\,0.8]}\!\big(D_k - \Delta D\cdot\operatorname{sign}(\Delta P_k\,\Delta V_k)\big),\qquad \Delta D = 0.01 .
+\]
+
+The first version of this model lost about \SI{250}{W} of \SI{600}{W}, and four causes were found:
+\begin{enumerate}
+\item The solver step was \SI{50}{\micro s}, only two samples per \SI{100}{\micro s} PWM period, so the duty was badly quantised. It was changed to \SI{1}{\micro s}.
+\item The boost inductor was \SI{0.2}{mH} with \SI{1}{\ohm} in series. The ripple of about \SI{17}{A} peak-to-peak on a \SI{10}{A} average pushed the converter towards discontinuous conduction, and the resistor dissipated a large part of the power. A \SI{2}{mH}, \SI{5}{m\ohm} inductor gives about \SI{2}{A} ripple.
+\item The previous samples $V_{k-1}$, $I_{k-1}$, $D_{k-1}$ were held in \texttt{Memory} blocks, which delay by one \emph{solver step}, not one MPPT sample. $\Delta V$ was therefore almost always zero, and the duty accumulator stepped at the solver rate. They were replaced by Unit Delay blocks at the MPPT period.
+\item The MPPT ran every \SI{0.1}{ms}, the same as the PWM period, so it reacted to ripple instead of to the settled power change. It now runs every \SI{5}{ms}, with \SI{1}{ms} measurement filters, and the saturation is inside the accumulator loop to prevent wind-up.
+\end{enumerate}
+
+\subsection{Results}
+With these corrections (Figs.~\ref{fig:s4v}--\ref{fig:s4d}):
+
+\begin{center}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & \SI{500}{W/m^2} & \SI{1000}{W/m^2} \\
+\midrule
+$V_{pv}$ & \SI{\approx 59}{V} & \SI{\approx 58}{V} \\
+$P_{pv}$ (vs $P_{mpp}$) & \SI{\approx 430}{W} (\SI{\approx 430}{W}) & \SI{\approx 850}{W} (\SI{853}{W}) \\
+$V_{out}$ & \SI{146}{V} & \SI{205}{V} \\
+Duty $D$ & \num{\approx 0.60} & \num{\approx 0.72} \\
+$P_{load}/P_{pv}$ & \SI{\approx 99}{\percent} & \SI{\approx 99}{\percent} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+\item After the irradiance step, the tracker reaches the new MPP in about \SI{50}{ms}.
+\item In steady state the duty steps between three levels ($\pm0.01$). This is the characteristic P\&O limit cycle around the MPP, and it causes the small periodic dips in $P_{pv}$.
+\item During start-up, the duty first falls to 0.45 before recovering. The output capacitor is still charging, so the observed power changes are not caused by the perturbation, and P\&O briefly moves in the wrong direction. This is a known weakness of the method.
+\item The oscillation in the first \SI{0.1}{s} is the input $L$--$C_{in}$ (about \SI{160}{Hz}) ringing while the output capacitor charges.
+\end{itemize}
+
+\begin{figure}[!htbp]
+\centering
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{18_stage4_vpv_vout.png}\caption{$V_{pv}$ (top) and $V_{out}$ (bottom).}\label{fig:s4v}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{19_stage4_ppv_pload.png}\caption{$P_{pv}$ (top) and $P_{load}$ (bottom).}\end{subfigure}
+\caption{Stage~4 results; irradiance \SI{500}{} $\rightarrow$ \SI{1000}{W/m^2} at \SI{0.5}{s}.}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.7\textwidth]{20_stage4_duty.png}
+\caption{Stage~4: duty cycle from the P\&O tracker (before and after the zero-order hold).}
+\label{fig:s4d}
+\end{figure}
+
+% ------------------------------------------------------------------
+\section{Stage 5: Single-Stage PV Inverter}\label{sec:s5}
+\subsection{Structure}
+In a single-stage system there is no boost converter: the PV array is connected directly across the DC link of the inverter, so $V_{pv} = V_{dc}$. MPPT is done by choosing the DC-link voltage reference, and the inverter's DC-voltage loop sets how much current is delivered to the grid \cite{kjaer}. This has fewer components and higher efficiency than the two-stage system of Stage~4, but the array voltage must stay above the grid peak at all times.
+
+The Stage~3 model (LCL filter, \SI{10}{kHz} PWM, PR controller, PLL, feedforward and P/Q meter) was copied, and the ideal source was replaced as follows:
+\begin{itemize}
+\item \textbf{PV array:} 14 series modules, $V_{mpp} \approx \SI{406}{V}$ (matching the \SI{400}{V} of Stages 1--3) and $P_{mpp} \approx \SI{2.98}{kW}$. The original exercise used 12 modules, which gave $V_{mpp} = \SI{348}{V}$: little headroom over the \SI{325}{V} grid peak, with a lower MPPT limit (\SI{300}{V}) below the grid peak.
+\item \textbf{DC-link capacitor:} \SI{3000}{\micro F}, initialised at \SI{406}{V}. The \SI{100}{Hz} ripple is $\Delta V_{pp} \approx P/(\omega C V_{dc})$, which is about \SI{23}{V} with \SI{1000}{\micro F} and about \SI{8}{V} with \SI{3000}{\micro F} at \SI{3}{kW}.
+\item \textbf{IncCond MPPT} (\texttt{matlab/IncCond\_MPPT.m}): runs every \SI{20}{ms}, with a \SI{1}{V} step and $V_{ref} \in [360, 460]$~V, using the condition \cite{esram}
+\[
+\frac{dI}{dV} = -\frac{I}{V}\ \text{at the MPP},\qquad
+\frac{dI}{dV} > -\frac{I}{V}\Rightarrow V_{ref}\!\uparrow,\qquad
+\frac{dI}{dV} < -\frac{I}{V}\Rightarrow V_{ref}\!\downarrow .
+\]
+\item \textbf{Filtering:} $V_{pv}$, $I_{pv}$ and $V_{dc}$ pass through first-order low-pass filters ($\tau = \SI{10}{ms}$), so the \SI{100}{Hz} ripple does not mislead the MPPT or the DC-voltage PI.
+\item \textbf{DC-voltage loop with power feedforward:}
+\[
+\hat I^* = \underbrace{\frac{2P_{pv}}{\hat V_g}}_{\text{feedforward}} + \underbrace{\operatorname{PI}(V_{dc}-V_{ref})}_{\pm\SI{10}{A},\ \text{anti-windup}},\qquad
+i^* = \hat I^*\sin\theta\quad(\text{unity power factor}).
+\]
+The feedforward delivers the PV power directly, and the PI corrects the remaining imbalance that charges or discharges the DC link.
+\end{itemize}
+
+\subsection{Tuning the DC-voltage loop}
+The plant from current amplitude to DC-link voltage is approximately an integrator:
+\[
+C V_{dc}\,\frac{dV_{dc}}{dt} \approx P_{pv} - \frac{\hat V_g \hat I}{2}
+\;\Rightarrow\;
+\frac{\Delta V_{dc}}{\Delta \hat I} \approx -\frac{\hat V_g}{2CV_{dc}}\frac{1}{s} \approx -\frac{132}{s}.
+\]
+Two problems were found before the loop worked.
+\begin{enumerate}
+\item \textbf{Saturation without anti-windup.} The PI output was limited to $[0, 25]$~A, so it could only \emph{add} current. When $V_{dc}$ fell below $V_{ref}$, the PI could not reduce the injected power. The feedforward alone set the current, $V_{dc}$ floated and slowly drained through losses, and the integrator wound up. The MPPT saw $I_{pv}$ rising as $V_{dc}$ sagged and kept raising $V_{ref}$, until it reached its \SI{460}{V} limit (Fig.~\ref{fig:s5bad}). Limiting the PI correction to $\pm\SI{10}{A}$ with clamping anti-windup fixed this.
+\item \textbf{Low phase margin.} With $K_p = 0.1$, $K_i = 1$, the crossover ($\approx 132 K_p \approx \SI{13}{rad/s}$) sat almost on the PI zero ($K_i/K_p = \SI{10}{rad/s}$), giving a slow, poorly damped oscillation. With $K_p = 0.2$ the crossover moves to about \SI{26}{rad/s} and the zero to \SI{5}{rad/s}, giving about \SI{60}{\degree} of phase margin. The 100-Hz ripple fed through the \SI{10}{ms} filter then contributes only about \SI{0.25}{A} of amplitude modulation.
+\end{enumerate}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{27_stage5_before_antiwindup_vref_vdc.png}
+\caption{Stage~5, first version: with the PI limited to $[0,25]$~A, $V_{dc}$ (bottom) is not regulated and the MPPT reference (top) runs to its upper limit.}
+\label{fig:s5bad}
+\end{figure}
+
+\subsection{Results}
+The irradiance steps from \SI{1000}{} to \SI{500}{W/m^2} at \SI{1.0}{s}, and the simulation runs for \SI{2}{s} (Figs.~\ref{fig:s5v}--\ref{fig:s5fft}).
+
+\begin{center}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & \SI{1000}{W/m^2} (\SIrange{0.4}{1.0}{s}) & \SI{500}{W/m^2} (\SIrange{1.2}{2.0}{s}) \\
+\midrule
+$V_{ref}$ from IncCond (MPP) & \SIrange{406}{407}{V} (\SI{\approx 406}{V}) & \SIrange{409}{410}{V} (\SI{\approx 409.5}{V}) \\
+DC-link ripple (\SI{100}{Hz}) & \SI{\approx\pm4}{V} & \SI{\approx\pm2}{V} \\
+$P_{grid}$ (vs $P_{mpp}$) & \SI{\approx 2.97}{kW} (\SI{2.98}{kW}) & \SI{\approx 1.50}{kW} (\SI{\approx 1.505}{kW}) \\
+$Q_{grid}$ & $\approx 0$ & $\approx 0$ \\
+$\hat I_g$ & \SI{18.3}{A} & \SI{9.25}{A} \\
+Grid-current THD & \SI{1.44}{\percent} & \SI{2.06}{\percent} \\
+3rd harmonic / \SI{10}{kHz} component & \SI{1.23}{\percent} / \SI{0.47}{\percent} & \SI{1.32}{\percent} / \SI{0.95}{\percent} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+\item \textbf{MPPT and power delivery.} About \SI{99.5}{\percent} of the available PV power reaches the grid at both irradiance levels. After the irradiance drop, $P$ follows within about \SI{20}{ms} through the feedforward path, while $V_{ref}$ walks to the new MPP in \SI{1}{V} steps over about \SI{0.2}{s}. Unlike P\&O in Stage~4, IncCond holds $V_{ref}$ constant for long intervals once its MPP condition is met.
+\item \textbf{Start-up.} During the first \SI{0.4}{s}, $V_{dc}$ overshoots to about \SI{435}{V} and $P$ to about \SI{3.4}{kW}, while the PLL locks and the current builds up. The capacitor charges briefly and then returns the energy. This is a start-up transient and has settled before the measurement windows.
+\item \textbf{Harmonics.} Both cases are within the \SI{5}{\percent} THD and \SI{4}{\percent} low-order individual limits. The new \SI{150}{Hz} (3rd) harmonic, absent in Stage~3, is the double-frequency coupling problem of single-phase systems. The \SI{100}{Hz} DC-link ripple passes slightly through the DC-voltage loop into the current amplitude, and \SI{100}{Hz} amplitude modulation of a \SI{50}{Hz} current creates a \SI{150}{Hz} component. The \SI{10}{kHz} ripple current is set by $V_{dc}$ and the filter, not by the load, so it is about the same in amperes in both cases. As a percentage it doubles at half the current.
+\end{itemize}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.85\textwidth]{21_stage5_vref_vdc.png}
+\caption{Stage~5: MPPT voltage reference (top) and DC-link voltage (bottom); irradiance \SI{1000}{} $\rightarrow$ \SI{500}{W/m^2} at \SI{1.0}{s}.}
+\label{fig:s5v}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.85\textwidth]{22_stage5_pq.png}
+\caption{Stage~5: active and reactive power delivered to the grid.}
+\label{fig:s5pq}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{24_stage5_iref_ig_m.png}
+\caption{Stage~5: current reference from the DC-voltage loop, grid current, the two overlaid, and modulation signal.}
+\label{fig:s5i}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{25_stage5_fft_ig_1000.png}\caption{\SI{1000}{W/m^2}: THD \SI{1.44}{\percent}.}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{26_stage5_fft_ig_500.png}\caption{\SI{500}{W/m^2}: THD \SI{2.06}{\percent}.}\end{subfigure}
+\caption{Stage~5: grid-current spectra.}
+\label{fig:s5fft}
+\end{figure}
+
+% ------------------------------------------------------------------
+\section{Conclusions}
+\begin{enumerate}
+\item Unipolar PWM with level-shifted carriers gives a three-level bridge voltage whose ripple an LC filter reduces to a \SI{0.49}{\percent} THD output; the measured fundamental confirms the filter's \SI{50}{Hz} gain.
+\item A PR current controller with PLL synchronisation and grid-voltage feedforward controls active and reactive power independently and settles in about one cycle. With an L filter alone, however, the \SI{10}{kHz} ripple makes the current non-compliant (\SI{5.28}{\percent}).
+\item An LCL filter with a smaller total inductance cuts the THD to \SI{1.28}{\percent} with the same control. Passive damping trades resonance suppression against high-frequency attenuation.
+\item P\&O MPPT on a boost converter tracks within about \SI{1}{\percent} of the maximum power. The results depended critically on correct sampling of the tracker: delays at the MPPT rate, an MPPT period longer than the converter's settling time, and saturation inside the loop.
+\item The single-stage PV inverter delivers about \SI{99.5}{\percent} of the available PV power at unity power factor with \SIrange{1.4}{2.1}{\percent} THD. Its DC-voltage loop needed a two-sided correction with anti-windup and enough phase margin. The remaining 3rd harmonic is the expected signature of the single-phase \SI{100}{Hz} power ripple.
+\end{enumerate}
+
+\textbf{Further work:} a \SI{100}{Hz} notch filter in the DC-voltage feedback to remove the 3rd-harmonic coupling; active damping of the LCL resonance; operation on a weak grid with grid impedance; and a comparison of P\&O and IncCond under irradiance ramps and partial shading.
+
+% ------------------------------------------------------------------
+\begin{thebibliography}{9}
+\bibitem{teodorescu} R.~Teodorescu, M.~Liserre and P.~Rodr\'iguez, \emph{Grid Converters for Photovoltaic and Wind Power Systems}. Wiley--IEEE Press, 2011.
+\bibitem{zmood} D.~N.~Zmood and D.~G.~Holmes, ``Stationary frame current regulation of PWM inverters with zero steady-state error,'' \emph{IEEE Trans. Power Electron.}, vol.~18, no.~3, pp.~814--822, 2003.
+\bibitem{liserre} M.~Liserre, F.~Blaabjerg and S.~Hansen, ``Design and control of an LCL-filter-based three-phase active rectifier,'' \emph{IEEE Trans. Ind. Appl.}, vol.~41, no.~5, pp.~1281--1291, 2005.
+\bibitem{kjaer} S.~B.~Kjaer, J.~K.~Pedersen and F.~Blaabjerg, ``A review of single-phase grid-connected inverters for photovoltaic modules,'' \emph{IEEE Trans. Ind. Appl.}, vol.~41, no.~5, pp.~1292--1306, 2005.
+\bibitem{esram} T.~Esram and P.~L.~Chapman, ``Comparison of photovoltaic array maximum power point tracking techniques,'' \emph{IEEE Trans. Energy Convers.}, vol.~22, no.~2, pp.~439--449, 2007.
+\bibitem{femia} N.~Femia, G.~Petrone, G.~Spagnuolo and M.~Vitelli, ``Optimization of perturb and observe maximum power point tracking method,'' \emph{IEEE Trans. Power Electron.}, vol.~20, no.~4, pp.~963--973, 2005.
+\bibitem{ieee519} \emph{IEEE Standard for Harmonic Control in Electric Power Systems}, IEEE Std 519-2022.
+\bibitem{ieee1547} \emph{IEEE Standard for Interconnection and Interoperability of Distributed Energy Resources with Associated Electric Power Systems Interfaces}, IEEE Std 1547-2018.
+\end{thebibliography}
+
+\end{document}
