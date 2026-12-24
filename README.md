@@ -34,7 +34,7 @@ Single-Phase-PV-Grid-Inverter/
 │   └── stage5_single_stage_pv_grid.slx    PV array on the DC link, IncCond MPPT, DC-voltage loop, LCL, grid
 ├── matlab/
 │   └── IncCond_MPPT.m                     the Incremental-Conductance MATLAB Function used in Stage 5
-├── figures/                               Simulink diagrams and results for every stage (01–27)
+├── figures/                               Simulink diagrams and results for every stage (01–30)
 └── docs/
     ├── Single_Phase_PV_Inverter_Technical_Report.pdf
     └── report_source/                     LaTeX source of the report

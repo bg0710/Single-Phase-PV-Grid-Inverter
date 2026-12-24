@@ -266,6 +266,14 @@ From the array's characteristics (Fig.~\ref{fig:s4curves}), the maximum power is
 \label{fig:s4curves}
 \end{figure}
 
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.85\textwidth]{28_stage4_model.png}\\[4pt]
+\includegraphics[width=0.85\textwidth]{29_stage4_po_mppt_subsystem.png}
+\caption{Stage~4 Simulink model (top) and the P\&O MPPT subsystem (bottom): filtered, sampled $V_{pv}$ and $I_{pv}$; Unit Delays at the \SI{5}{ms} MPPT rate; the sign of $\Delta P\,\Delta V$ selects $\pm0.01$; saturated duty accumulator and PWM comparison.}
+\label{fig:s4model}
+\end{figure}
+
 \subsection{P\&O algorithm and its timing}
 P\&O perturbs the duty cycle and keeps the direction of perturbation if the power increased \cite{femia,esram}. For a boost converter $V_{pv} = V_{out}(1-D)$, so if $\Delta P\,\Delta V > 0$ (left of the MPP) the duty is decreased, which raises $V_{pv}$, and otherwise it is increased:
 \[
@@ -341,6 +349,13 @@ i^* = \hat I^*\sin\theta\quad(\text{unity power factor}).
 \]
 The feedforward delivers the PV power directly, and the PI corrects the remaining imbalance that charges or discharges the DC link.
 \end{itemize}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{30_stage5_model.png}
+\caption{Stage~5 Simulink model: PV array on the \SI{3000}{\micro F} DC link, H-bridge, LCL filter and grid (top); PLL, PR current loop and P/Q meter (bottom left); IncCond MPPT, low-pass filters, DC-voltage PI and power feedforward (bottom right).}
+\label{fig:s5model}
+\end{figure}
 
 \subsection{Tuning the DC-voltage loop}
 The plant from current amplitude to DC-link voltage is approximately an integrator:
